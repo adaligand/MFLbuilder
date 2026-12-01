@@ -322,6 +322,8 @@ function extractGapWord(sentenceStr) {
 /* =========================
    GOOGLE OAUTH & TOKEN MANAGEMENT
 ========================= */
+const GOOGLE_CLIENT_ID = '607531947255-m9hi0iu66l1jl3vaghv8r05d92mi1uq0.apps.googleusercontent.com';
+
 const GOOGLE_CLASSROOM_SCOPES = [
     'https://www.googleapis.com/auth/classroom.courses.readonly',
     'https://www.googleapis.com/auth/classroom.coursework.students',
@@ -334,7 +336,7 @@ const GOOGLE_CLASSROOM_SCOPES = [
 function gisInit() {
     if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
         tokenClient = google.accounts.oauth2.initTokenClient({
-            client_id: '607531947255-m9hi0iu66l1jl3vaghv8r05d92mi1uq0.apps.googleusercontent.com',
+            client_id: GOOGLE_CLIENT_ID,
             scope: GOOGLE_CLASSROOM_SCOPES,
             callback: (tokenResponse) => {
                 if (tokenResponse.access_token) {
@@ -439,6 +441,58 @@ async function ensureGapiClassroomLoaded() {
     return !!(gapi.client && gapi.client.classroom);
 }
 
+/* =========================
+   STUDENT GOOGLE IDENTITY SIGN-IN (BYPASSES .firebaseapp.com)
+========================= */
+let studentGoogleBtnInitialized = false;
+
+async function handleStudentGoogleResponse(response) {
+    try {
+        const credential = firebase.auth.GoogleAuthProvider.credential(response.credential);
+        const result = await auth.signInWithCredential(credential);
+        const email = (result.user.email || '').toLowerCase();
+
+        if (!email.endsWith("@cedarsupper.co.uk")) {
+            alert("Access Denied: Please use your official school Google account (@cedarsupper.co.uk).");
+            await auth.signOut();
+            return;
+        }
+        // auth.onAuthStateChanged will automatically update the UI and call loadStudentTask(assignmentId)
+    } catch (e) {
+        console.error("Student GIS sign-in error:", e);
+        alert("Authentication failed: " + e.message);
+    }
+}
+
+function initStudentGoogleButton(attempt = 0) {
+    const btnContainer = document.getElementById('student-google-btn');
+    if (!btnContainer) return;
+
+    if (typeof google === 'undefined' || !google.accounts || !google.accounts.id) {
+        if (attempt < 20) {
+            setTimeout(() => initStudentGoogleButton(attempt + 1), 250);
+        }
+        return;
+    }
+
+    if (!studentGoogleBtnInitialized) {
+        google.accounts.id.initialize({
+            client_id: GOOGLE_CLIENT_ID,
+            callback: handleStudentGoogleResponse,
+            hd: 'cedarsupper.co.uk'
+        });
+        studentGoogleBtnInitialized = true;
+    }
+
+    btnContainer.innerHTML = '';
+    google.accounts.id.renderButton(btnContainer, {
+        theme: 'filled_blue',
+        size: 'large',
+        text: 'signin_with',
+        shape: 'rectangular'
+    });
+}
+
 function setupVirtualKeyboard(lang, actType) {
     const bar = document.getElementById('virtual-keyboard-bar');
     if (!bar) return;
@@ -512,6 +566,7 @@ window.onload = async () => {
 
     if (assignmentId) {
         showPage('student-portal-page');
+        initStudentGoogleButton();
         
         auth.onAuthStateChanged(user => {
             const authTextEl = document.getElementById('student-auth-instruction-text');
@@ -525,7 +580,8 @@ window.onload = async () => {
                 
                 loadStudentTask(assignmentId);
             } else {
-                document.getElementById('student-login-box').style.display = 'block';
+                document.getElementById('student-login-box').style.display = 'flex';
+                initStudentGoogleButton();
                 if (authTextEl) authTextEl.style.display = 'block';
                 document.getElementById('student-profile-badge').style.display = 'none';
                 document.getElementById('student-active-exercise-card').style.display = 'none';
@@ -615,36 +671,6 @@ async function login() {
 
     } catch (e) {
         alert("Sign-in failed: " + e.message);
-    }
-}
-
-async function studentLogin() {
-    const provider = new firebase.auth.GoogleAuthProvider();
-    try {
-        const result = await auth.signInWithPopup(provider);
-        const email = result.user.email.toLowerCase();
-
-        if (!email.endsWith("@cedarsupper.co.uk")) {
-            alert("Access Denied: Please use your official school Google account (@cedarsupper.co.uk).");
-            await auth.signOut();
-            return;
-        }
-
-        currentUser = result.user;
-        document.getElementById('student-login-box').style.display = 'none';
-        const authTextEl = document.getElementById('student-auth-instruction-text');
-        if (authTextEl) authTextEl.style.display = 'none';
-
-        document.getElementById('student-profile-badge').style.display = 'inline-block';
-        document.getElementById('student-display-name').innerText = currentUser.displayName || 'Student';
-        document.getElementById('student-display-email').innerText = `(${currentUser.email})`;
-
-        const urlParams = new URLSearchParams(window.location.search);
-        const assignmentId = urlParams.get('assignmentId');
-        if (assignmentId) loadStudentTask(assignmentId);
-
-    } catch (e) {
-        alert("Authentication failed: " + e.message);
     }
 }
 
